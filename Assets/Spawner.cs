@@ -21,7 +21,10 @@ public class Spawner : MonoBehaviour
     // Update is called once per frame
     void Update()
     {
-        spawntimer--;
+        if (SceneManager.IsPaused)
+        {
+            return;
+        }
         if (spawntimer <= 0 && spawncount < 3)
         {
              _enemies.Add(SpawnEnemy(3f, 3f));

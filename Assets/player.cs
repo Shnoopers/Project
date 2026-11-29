@@ -1,4 +1,5 @@
 using System.Collections;
+using Unity.VisualScripting.Antlr3.Runtime;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
@@ -6,11 +7,14 @@ using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
 public class Player : Entity
 {
-    
+
     [SerializeField] private Volume _damageVolume;
     const float DAMAGE_EFFECT_DURATION = 0.5f;
     const float DAMAGE_EFFECT_INTENSITY = 0.33f;
-
+    private const float ATTACK_RANGE = 2f;
+    private const float ATTACK_HALF_CONE = 30f;
+    private const int AIM_CONE_SEGMENTS = 24;
+    [SerializeField] private LineRenderer _aimLine;
     [SerializeField] private LayerMask _groundLayer;
     [SerializeField] private Transform _groundCheck;
     [SerializeField] private LayerMask _enemyLayer;
@@ -35,10 +39,13 @@ public class Player : Entity
         _spriteRenderer = GetComponent<SpriteRenderer>();
         _playerPos = transform.position;
         _damageVolume.profile.TryGet<Vignette>(out _vignette);
+        _aimLine.useWorldSpace = true;
+        _aimLine.loop = false;
+        _aimLine.positionCount = AIM_CONE_SEGMENTS + 3;
     }
     void Start()
     {
-       
+
     }
 
     // Update is called once per frame
@@ -49,11 +56,11 @@ public class Player : Entity
         base.Update();
         if (Keyboard.current.escapeKey.wasPressedThisFrame)
         {
-            Pause.PauseGame();
+            SceneManager.TogglePause();
         }
         if (_cooldown > 0f)
         {
-            _attackBar.fillAmount = Mathf.Clamp01(_cooldown / MAX_COOLDOWN); 
+            _attackBar.fillAmount = Mathf.Clamp01(_cooldown / MAX_COOLDOWN);
             _cooldown -= Time.deltaTime;
         }
         else
@@ -67,82 +74,97 @@ public class Player : Entity
             rb.linearVelocityY = _jumpForce;
         }
         if (Keyboard.current.aKey.isPressed)
-        {if (IsGrounded() == true || _cooldown <= 0f)
         {
-            rb.linearVelocityX = -4;
-        }
+            if (IsGrounded() == true || _cooldown <= 0f)
+            {
+                rb.linearVelocityX = -4;
+            }
         }
         if (Keyboard.current.dKey.isPressed)
-        {if (IsGrounded() == true || _cooldown <= 0f)
         {
-            rb.linearVelocityX = 4;
-        }
+            if (IsGrounded() == true || _cooldown <= 0f)
+            {
+                rb.linearVelocityX = 4;
+            }
         }
         if ((Keyboard.current.aKey.isPressed && Keyboard.current.dKey.isPressed) || (Keyboard.current.aKey.isPressed == false && Keyboard.current.dKey.isPressed == false))
         {
             if (IsGrounded() == true)
             {
-            rb.linearVelocityX = 0;
+                rb.linearVelocityX = 0;
             }
         }
-        if (Keyboard.current.spaceKey.isPressed && _cooldown <= 0f)
+        if (Mouse.current.leftButton.wasPressedThisFrame && _cooldown <= 0f)
         {
             _cooldown = MAX_COOLDOWN;
             Attack();
         }
-
-
-
+        DrawAimLine();
     }
-
+    private void DrawAimLine()
+    {
+        Vector2 aimDirection = GetAimDirection();
+        Vector3 origin = transform.position;
+        _aimLine.SetPosition(0, origin);
+        for (int i = 1; i <= AIM_CONE_SEGMENTS + 1; i++)
+        {
+            float angle = Mathf.Lerp(-ATTACK_HALF_CONE, ATTACK_HALF_CONE, (float)(i - 1)/(AIM_CONE_SEGMENTS));
+            Vector2 direction = Quaternion.Euler(0f, 0f, angle) * aimDirection;
+            _aimLine.SetPosition(i, origin + (Vector3)direction * ATTACK_RANGE);
+        }
+        _aimLine.SetPosition(AIM_CONE_SEGMENTS + 2, origin);
+    }
     protected override void Respawn()
     {
         transform.position = _playerPos;
         rb.linearVelocity = Vector2.zero;
-        
-    }
 
-    private void Attack()
+    }
+    private Vector2 GetAimDirection()
     {
         Vector3 mouseScreenPosition = Mouse.current.position.ReadValue();
         Vector3 mouseWorldPosition = UnityEngine.Camera.main.ScreenToWorldPoint(new Vector3(mouseScreenPosition.x, mouseScreenPosition.y, -UnityEngine.Camera.main.transform.position.z));
-        Vector2 aimDirection = (mouseWorldPosition - transform.position).normalized;
-        Collider2D[] enemies = Physics2D.OverlapCircleAll(transform.position, 2f, _enemyLayer);
+        return (mouseWorldPosition - transform.position).normalized;
+    }
+    private void Attack()
+    {
+        Vector2 aimDirection = GetAimDirection();
+       
+        Collider2D[] enemies = Physics2D.OverlapCircleAll(transform.position, ATTACK_RANGE, _enemyLayer);
         foreach (Collider2D enemy in enemies)
         {
             Vector2 enemyDirection = (enemy.bounds.center - transform.position).normalized;
-            if (Vector2.Angle(aimDirection, enemyDirection) <= 30f)
+            if (Vector2.Angle(aimDirection, enemyDirection) <= ATTACK_HALF_CONE)
             {
                 enemy.GetComponent<Enemy>().Damage();
             }
-        }  
-            
+        }
+
         Collider2D[] maps = Physics2D.OverlapBoxAll(transform.position, new Vector2(2.5f, 1.4f), 0f, _groundLayer);
         foreach (Collider2D map in maps)
         {
             if (map != null && !IsGrounded())
-            {      
-                Vector2 groundDirection = ((Vector2)transform.position - map.ClosestPoint(transform.position)).normalized ;
-                if (Vector2.Angle(aimDirection, groundDirection) <= 30f)
+            {
+                Vector2 groundDirection = ((Vector2)transform.position - map.ClosestPoint(transform.position)).normalized;
+                if (Vector2.Angle(aimDirection, groundDirection) <= ATTACK_HALF_CONE)
                 {
                     continue;
                 }
-                
+
                 float horizontalDirection = transform.position.x - map.bounds.center.x;
                 Vector2 direction = new Vector2(horizontalDirection, 15f).normalized;
                 rb.AddForce(direction * 8f, ForceMode2D.Impulse);
                 rb.linearVelocityY += 8f;
                 break;
-            }          
+            }
         }
-        
-        Debug.Log(mouseWorldPosition);
-        
+
+
     }
     private void OnDrawGizmos()
     {
         Gizmos.color = Color.red;
-        Gizmos.DrawWireSphere(transform.position, 2f);
+        Gizmos.DrawWireSphere(transform.position, ATTACK_RANGE);
         Gizmos.color = Color.blue;
         Gizmos.DrawWireCube(transform.position, new Vector2(2.5f, 1.4f));
     }
@@ -154,7 +176,7 @@ public class Player : Entity
     {
         OnDeath();
     }
-     protected override void DamageBehavior()
+    protected override void DamageBehavior()
     {
         if (IsInvincible) return;
         _health -= 10;
@@ -169,7 +191,7 @@ public class Player : Entity
     }
     private IEnumerator DamageEffect()
     {
-        _vignette.intensity.value = DAMAGE_EFFECT_INTENSITY; 
+        _vignette.intensity.value = DAMAGE_EFFECT_INTENSITY;
         float elapsedTime = 0f;
         while (elapsedTime < DAMAGE_EFFECT_DURATION)
         {
@@ -185,14 +207,14 @@ public class Player : Entity
         Color originalColor = _spriteRenderer.color;
         while (elapsedTime < INVINCIBILITY_DURATION)
         {
-            float alpha = Mathf.PingPong(elapsedTime/BLINK_INTERVAL, 1f);
+            float alpha = Mathf.PingPong(elapsedTime / BLINK_INTERVAL, 1f);
             _spriteRenderer.color = new Color(originalColor.r, originalColor.g, originalColor.b, Mathf.Lerp(0.5f, 1f, alpha));
             yield return new WaitForSeconds(BLINK_INTERVAL);
             elapsedTime += BLINK_INTERVAL;
         }
         _spriteRenderer.enabled = true;
         IsInvincible = false;
-    } 
+    }
 
 
 }
